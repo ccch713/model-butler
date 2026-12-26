@@ -4,30 +4,40 @@
   "description": "Model Butler（模型管家）—— DSH 插件：两条模型链（standard 日常低成本 / deep 深度思考）自动切换 + 厂商凭据/模型列表 + 优惠时段/额度计量。用最新的模型，薅尽羊毛。",
   "type": "module",
   "main": "src/index.js",
-  "keywords": ["dsh", "deepddw", "model-butler", "model-switch", "fallback", "discount"],
+  "keywords": [
+    "dsh",
+    "deepddw",
+    "model-butler",
+    "model-switch",
+    "fallback",
+    "discount"
+  ],
   "license": "MIT",
   "dsh": {
-    "bundle": { "patch": "./cordis.patch.yml" },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
     "client": {
       "platform": "web",
       "inject": [
-        "@deepseek-ai/dsh-client-runtime",
-        "@deepseek-ai/dsh-client-connection",
         "@deepseek-ai/dsh-client-ui-slots",
-        "@deepseek-ai/dsh-client-ui-settings",
-        "@deepseek-ai/dsh-client-ui-sidebar",
-        "@deepseek-ai/dsh-client-ui-sidebar-right",
-        "@deepseek-ai/dsh-client-ui-layout"
+        "@deepseek-ai/dsh-client-ui-settings"
       ]
     }
   },
   "exports": {
-    ".": { "default": "./src/index.js" },
+    ".": {
+      "default": "./src/index.js"
+    },
     "./client": "./lib/client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
-  "files": ["lib", "src", "cordis.patch.yml"],
+  "files": [
+    "lib",
+    "src",
+    "cordis.patch.yml"
+  ],
   "scripts": {
     "build": "tsdown",
     "watch": "tsdown --watch"
