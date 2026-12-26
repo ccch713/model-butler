@@ -66,8 +66,22 @@ export function normalizeProvider(p) {
     models: Array.isArray(p.models)
       ? p.models.filter((m) => typeof m === 'string' && m.length > 0)
       : [],
+    // 可选：手填的每模型上下文窗口（model id → tokens），resolveModel 取链上最短板
+    contextWindows: normalizeContextWindows(p.contextWindows),
   }
   return provider
+}
+
+function normalizeContextWindows(raw) {
+  const out = {}
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
+  for (const [model, tokens] of Object.entries(raw)) {
+    if (typeof model === 'string' && model.length > 0
+      && typeof tokens === 'number' && Number.isInteger(tokens) && tokens > 0) {
+      out[model] = tokens
+    }
+  }
+  return out
 }
 
 /** 名称 → provider id（slug）：非字母数字折叠成 '-'，小写。 */
@@ -80,11 +94,11 @@ export function slugify(name) {
   return slug.length > 0 ? slug : 'provider'
 }
 
-/** 密钥掩码：只露出头 4 尾 4，过短全遮。 */
+/** 密钥掩码：12 位以内全遮，其余只露尾 4。 */
 export function maskKey(key) {
   if (typeof key !== 'string' || key.length === 0) return ''
-  if (key.length <= 8) return '*'.repeat(key.length)
-  return `${key.slice(0, 4)}${'*'.repeat(Math.max(key.length - 8, 4))}${key.slice(-4)}`
+  if (key.length <= 12) return '*'.repeat(key.length)
+  return `${'*'.repeat(key.length - 4)}${key.slice(-4)}`
 }
 
 /** "HH:MM" → 分钟数；非法返回 null。 */
@@ -167,4 +181,23 @@ export function normalizeWindows(windows) {
     out.push({ start: w.start, end: w.end, pct })
   }
   return out
+}
+
+/**
+ * 优惠时段自动路由：命中折扣窗口的档提到前面，其余随后；两组各自保持原顺序。
+ * @param steps - usableSteps 的输出 [{providerId, provider, model}]
+ * @param discounts - state.discounts（"prov::model" → windows）
+ * @param now - 判定时刻
+ * @returns 重排后的新数组（不修改入参）
+ */
+export function prioritizeByDiscount(steps, discounts = {}, now = new Date()) {
+  if (!Array.isArray(steps)) return []
+  const hit = []
+  const rest = []
+  for (const step of steps) {
+    if (!step || typeof step !== 'object') continue
+    const windows = discounts?.[`${step.providerId}::${step.model}`]
+    ;(Array.isArray(windows) && inDiscountWindow(windows, now) !== null ? hit : rest).push(step)
+  }
+  return [...hit, ...rest]
 }

@@ -3,9 +3,11 @@ import assert from 'node:assert/strict'
 import {
   emptyState,
   normalizeState,
+  normalizeProvider,
   usableSteps,
   inDiscountWindow,
   discountFor,
+  prioritizeByDiscount,
   slugify,
   maskKey,
   normalizeWindows,
@@ -85,7 +87,7 @@ test('inDiscountWindow：普通窗口左闭右开，跨零点 wrap', () => {
   assert.deepEqual(normalizeWindows([{ start: '9:5', end: '10:00', pct: 20 }]), []) // 分钟一位数非法
 })
 
-test('discountFor / slugify / maskKey', () => {
+test('discountFor / slugify / maskKey / contextWindows', () => {
   const state = { discounts: { 'minimax::m1': [{ start: '00:00', end: '23:59', pct: 50 }] } }
   assert.equal(discountFor(state, 'minimax', 'm1')?.pct, 50)
   assert.equal(discountFor(state, 'minimax', 'other'), null)
@@ -94,12 +96,39 @@ test('discountFor / slugify / maskKey', () => {
   assert.equal(slugify('  GLM -- 开放平台 '), 'glm')
   assert.equal(slugify('!!!'), 'provider')
 
+  const provider = normalizeProvider({ id: 'p', name: 'P', baseUrl: 'https://x/v1', contextWindows: { 'm1': 65536, bad: 0, neg: -1, frac: 1.5 } })
+  assert.deepEqual(provider.contextWindows, { m1: 65536 })
+})
+
+test('prioritizeByDiscount：命中提前保序，未命中随后保序，跨零点命中', () => {
+  const mk = (id) => ({ providerId: id, provider: { id }, model: 'm' })
+  const a = mk('a'); const b = mk('b'); const c = mk('c')
+  const discounts = {
+    'b::m': [{ start: '00:30', end: '08:30', pct: 50 }],
+    'c::m': [{ start: '22:00', end: '02:00', pct: 30 }],
+  }
+  // 01:00：b 命中、c 命中（跨零点 22:00-02:00 含 01:00）→ b、c 提前，a 随后；b/c 相对原序保持
+  const at1 = new Date(2026, 11, 26, 1, 0)
+  assert.deepEqual(prioritizeByDiscount([a, b, c], discounts, at1).map((s) => s.providerId), ['b', 'c', 'a'])
+  // 03:00：只有 b 命中（c 的窗口 02:00 已结束）→ b 提前
+  const at3 = new Date(2026, 11, 26, 3, 0)
+  assert.deepEqual(prioritizeByDiscount([a, b, c], discounts, at3).map((s) => s.providerId), ['b', 'a', 'c'])
+  // 12:00：都不命中 → 原顺序
+  const at12 = new Date(2026, 11, 26, 12, 0)
+  assert.deepEqual(prioritizeByDiscount([a, b, c], discounts, at12).map((s) => s.providerId), ['a', 'b', 'c'])
+  // 23:30：只有 c 命中 → c 提前
+  const at23 = new Date(2026, 11, 26, 23, 30)
+  assert.deepEqual(prioritizeByDiscount([a, b, c], discounts, at23).map((s) => s.providerId), ['c', 'a', 'b'])
+  // 同权保序：两个都命中
+  const discounts2 = { 'a::m': [{ start: '00:00', end: '23:59', pct: 10 }], 'c::m': [{ start: '00:00', end: '23:59', pct: 10 }] }
+  assert.deepEqual(prioritizeByDiscount([a, b, c], discounts2, at12).map((s) => s.providerId), ['a', 'c', 'b'])
+
   assert.equal(maskKey(''), '')
   assert.equal(maskKey('short'), '*****')
-  const masked = maskKey('sk-1234567890abcdef')
-  assert.ok(masked.startsWith('sk-1'))
-  assert.ok(masked.endsWith('cdef'))
-  assert.ok(!masked.includes('234567890ab'))
+  assert.equal(maskKey('123456789012'), '************') // 12 位全遮
+  const masked = maskKey('sk-1234567890abcdef') // 19 位只露尾 4
+  assert.equal(masked, '***************cdef')
+  assert.ok(!masked.includes('sk-1'))
 })
 
 test('StateStore：读不到=空状态；update 原子落盘且 chmod 600', async () => {

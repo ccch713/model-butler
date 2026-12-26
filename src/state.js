@@ -23,26 +23,44 @@ export class StateStore {
     this._cached = undefined
   }
 
-  /** 读状态（带缓存：mtime 未变则复用上次结果）。永不抛。 */
+  /**
+   * 读状态（带缓存：mtime 未变则复用上次结果）。
+   * - 文件不存在 → 空状态（正常首启）
+   * - JSON 解析失败 → 把坏文件改名 `.corrupt-<ts>` 留现场，然后抛错（调用方 500；
+   *   绝不静默当空状态覆盖，那会丢用户配置）
+   * - 其他 IO 错误（权限等）→ 原样抛
+   */
   async get() {
+    let st
     try {
-      const st = await stat(this.path)
-      if (this._cached && this._cached.mtimeMs === st.mtimeMs && this._cached.size === st.size) {
-        return this._cached.state
-      }
-      const text = await readFile(this.path, 'utf8')
-      let raw
-      try { raw = JSON.parse(text) } catch {
-        this.logger?.warn?.(`[model-butler] state.json 不是合法 JSON，按空状态处理: ${this.path}`)
-        raw = undefined
-      }
-      const state = normalizeState(raw)
-      this._cached = { mtimeMs: st.mtimeMs, size: st.size, state }
-      return state
-    } catch {
-      // ENOENT 等 → 空状态
-      return normalizeState(undefined)
+      st = await stat(this.path)
+    } catch (error) {
+      if (error?.code === 'ENOENT') return normalizeState(undefined)
+      throw error
     }
+    if (this._cached && this._cached.mtimeMs === st.mtimeMs && this._cached.size === st.size) {
+      return this._cached.state
+    }
+    const text = await readFile(this.path, 'utf8')
+    let raw
+    try {
+      raw = JSON.parse(text)
+    } catch (error) {
+      // 备份路径等本机信息只进日志；对外错误消息不携带路径
+      const warn = (...args) => { if (this.logger?.warn) this.logger.warn(...args); else console.warn(...args) }
+      const backup = `${this.path}.corrupt-${Date.now()}`
+      try {
+        await rename(this.path, backup)
+        warn(`[model-butler] state.json 解析失败，已备份为 ${backup}；本次请求将收到错误，下次访问按空状态开始`)
+      } catch {
+        warn(`[model-butler] state.json 解析失败，且备份改名失败（文件保留在原位）: ${this.path}`)
+      }
+      this._cached = undefined
+      throw new Error(`state.json 不是合法 JSON，已拒绝加载以保护现场（配置已备份，未覆盖）：${error?.message ?? error}`)
+    }
+    const state = normalizeState(raw)
+    this._cached = { mtimeMs: st.mtimeMs, size: st.size, state }
+    return state
   }
 
   /** 读-改-写（串行化）。mutator 收到规整后的状态，返回新状态或原地修改。 */

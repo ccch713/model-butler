@@ -11,13 +11,45 @@
  *   上游中断 → 终结 finish {kind:'error'}，绝不重复输出。
  * - 全链失败 → finish {kind:'error', failure:{message, code}}（in-band 错误路径）。
  */
-import { usableSteps } from './core.js'
+import { usableSteps, prioritizeByDiscount } from './core.js'
 import { buildChatBody, upstreamHeaders, mapUsage, mapFinishReason, parseModelsResponse, SseDecoder } from './wire.js'
 
 const CONNECT_TIMEOUT_MS = 30_000
 const IDLE_TIMEOUT_MS = 120_000
 const ERROR_BODY_CAP = 8 * 1024
 const JSON_BODY_CAP = 4 * 1024 * 1024
+
+/**
+ * 上下文超限严格分类（移植自 @deepseek-ai/dsh-llm error.ts 的
+ * isContextWindowExceededError 五条正则），另补 token-limit 直述与两个中文短语；
+ * 不做裸 "too long"/"上下文" 宽匹配（避免 "string too long. Expected a string
+ * with maximum length 64" 这类参数校验错误误判）。
+ */
+const CONTEXT_OVERFLOW_STRUCTURED = new RegExp(String.raw`(?:^|[^a-z0-9])context[\s_-](?:length|window)[\s_-](?:exceed(?:ed|s)?|overflow(?:ed)?|limit[\s_-]exceeded)(?:$|[^a-z0-9])`, 'i')
+const CONTEXT_TOO_LARGE_FOR = new RegExp(String.raw`\b(?:request|prompt|input|messages?)\s+(?:is\s+|are\s+)?too\s+(?:large|long)\s+for\s+(?:(?:this|the)\s+)?(?:model(?:'s)?\s+)?context(?:\s+window)?\b`, 'i')
+const CONTEXT_EXCEEDS_MODEL = new RegExp(String.raw`\b(?:input|prompt|request|messages?)\b.{0,40}\b(?:exceed(?:s|ed)?|overflows?|is\s+larger\s+than)\b.{0,40}\b(?:the\s+)?(?:model(?:'s)?\s+)?context(?:\s+(?:length|window))?\b`, 'i')
+const CONTEXT_MAX = /\b(?:maximum|max)(?:\s+(?:allowed|supported))?\s+context\s+(?:length|window)\b/i
+const CONTEXT_TOO_LONG_MODEL = /\b(?:input|prompt|request)\s+(?:is\s+)?too\s+(?:long|large)\s+for\s+(?:this|the)\s+model\b/i
+const CONTEXT_TOKEN_LIMIT = /\bexceed(?:ed|s)?\s+(?:the\s+)?model(?:'s)?\s+token(?:\s+limit)?\b/i
+const CONTEXT_ZH = /上下文长度超限|prompt\s*超长/
+
+export function isContextWindowExceeded(detail) {
+  const s = String(detail ?? '')
+  return CONTEXT_OVERFLOW_STRUCTURED.test(s)
+    || CONTEXT_MAX.test(s)
+    || CONTEXT_TOO_LARGE_FOR.test(s)
+    || CONTEXT_TOO_LONG_MODEL.test(s)
+    || CONTEXT_EXCEEDS_MODEL.test(s)
+    || CONTEXT_TOKEN_LIMIT.test(s)
+    || CONTEXT_ZH.test(s)
+}
+
+/** 把文本里误入的 apiKey 替换为 ***（上游网关可能在错误体里回显请求头）。 */
+export function redact(text, apiKey) {
+  const s = String(text ?? '')
+  if (typeof apiKey !== 'string' || apiKey.length === 0 || !s.includes(apiKey)) return s
+  return s.split(apiKey).join('***')
+}
 
 /** 尝试级失败（供链降级判定），带稳定 code。 */
 export class AttemptError extends Error {
@@ -29,6 +61,7 @@ export class AttemptError extends Error {
 }
 
 export function attemptErrorCode(status, detail = '') {
+  if ((status === 400 || status === 413) && isContextWindowExceeded(detail)) return 'CONTEXT_WINDOW_EXCEEDED'
   if (status === 401 || status === 403) return 'AUTH'
   if (status === 402) return 'QUOTA'
   if (status === 429) return 'RATE_LIMIT'
@@ -62,9 +95,35 @@ export class ButlerAdapter {
     return { id: provider, name: 'Model Butler' }
   }
 
-  /** undefined = 上层默认重试策略；链降级在本适配器内完成，不再叠一层重试。 */
+  /**
+   * 显式 resolved 重试策略（dsh-llm 会对 undefined 应用默认 5 次重试，把整条链重放）。
+   * 链降级在本适配器内完成，重试层只兜最轻的瞬态：整链至多再试 1 次。
+   * 形状对齐 @deepseek-ai/dsh-llm 的 ResolvedNormalRetryPolicy（fully-resolved）。
+   */
   providerRetryPolicy() {
+    return Object.freeze({
+      mode: 'normal',
+      maxRetries: 1,
+      retryableCodes: Object.freeze(['RATE_LIMIT', 'SERVER', 'EMPTY_RESPONSE', 'TIMEOUT', 'STREAM_CLOSED', 'INVALID_TOOL_ARGUMENTS']),
+      initialDelayMs: 500,
+      maxDelayMs: 10_000,
+      jitterRatio: 0.1,
+    })
+  }
+
+  /** token-meter 对已注册路由无条件调用：本适配器不声明请求图定价。 */
+  imageRequestPricing() {
     return undefined
+  }
+
+  /** token-meter 对已注册路由无条件调用：不缩放，按归一化尺寸原样透传。 */
+  imageRequestTarget(_provider, _model, image) {
+    return {
+      width: image.width,
+      height: image.height,
+      maxImageBytes: image.bytes,
+      imageTargetBytes: image.bytes,
+    }
   }
 
   async listModels(provider) {
@@ -83,12 +142,18 @@ export class ButlerAdapter {
       throw error
     }
     const state = await this.getState()
+    // 链的上下文容量 = 各档已知值的最短板（型号未知时回退 provider 级 '*' 通配；
+    // 未声明档不抬高最小值，全部未知 → 不声明 context）
+    const windows = usableSteps(state, model)
+      .map((s) => s.provider?.contextWindows?.[s.model] ?? s.provider?.contextWindows?.['*'])
+      .filter((n) => typeof n === 'number' && Number.isInteger(n) && n > 0)
     return {
       provider,
       id: model,
       name: model === 'standard' ? '标准链 standard' : '深度链 deep',
       description: describeChain(state, model),
       inputModalities: ['text'],
+      ...(windows.length > 0 ? { context: { contextWindow: Math.min(...windows) } } : {}),
     }
   }
 
@@ -112,9 +177,14 @@ export class ButlerAdapter {
       yield finishError('MISSING_CREDENTIAL', `链 "${chainName}" 没有可用档位：未配置模型或 provider 缺少 apiKey`)
       return
     }
+    // 优惠时段自动路由：命中折扣窗口的档提前尝试（同权保持原序）
+    const ordered = prioritizeByDiscount(steps, state.discounts, new Date())
+    if (ordered.some((step, i) => step !== steps[i])) {
+      this.logger?.info?.(`[model-butler] chain "${chainName}" 优惠时段重排：${ordered.map((s) => `${s.providerId}/${s.model}`).join(' → ')}`)
+    }
     let lastFailure = { code: 'UNKNOWN', message: 'no attempts made' }
-    for (let i = 0; i < steps.length; i++) {
-      const step = steps[i]
+    for (let i = 0; i < ordered.length; i++) {
+      const step = ordered[i]
       let emitted = false
       try {
         for await (const chunk of this._attempt(options, step, () => { emitted = true })) {
@@ -126,13 +196,14 @@ export class ButlerAdapter {
           yield { type: 'finish', reason: { kind: 'aborted', failure: { message: '请求已取消', code: 'ABORTED' } } }
           return
         }
+        // 错误消息统一脱敏（上游错误体/事件可能回显请求头里的 apiKey）
         if (emitted) {
           // 已有部分输出，不能降级重试（会重复内容）→ 终结错误
-          yield finishError(error?.code ?? 'TRANSPORT', `上游流中断：${errorMessage(error)}`)
+          yield finishError(error?.code ?? 'TRANSPORT', redact(`上游流中断：${errorMessage(error)}`, step.provider.apiKey))
           return
         }
-        lastFailure = { code: error?.code ?? 'UNKNOWN', message: errorMessage(error) }
-        this.logger?.info?.(`[model-butler] chain "${chainName}" 第 ${i + 1}/${steps.length} 档 ${step.providerId}/${step.model} 失败 (${lastFailure.code}: ${lastFailure.message})，尝试下一档`)
+        lastFailure = { code: error?.code ?? 'UNKNOWN', message: redact(errorMessage(error), step.provider.apiKey) }
+        this.logger?.info?.(`[model-butler] chain "${chainName}" 第 ${i + 1}/${ordered.length} 档 ${step.providerId}/${step.model} 失败 (${lastFailure.code}: ${lastFailure.message})，尝试下一档`)
       }
     }
     yield finishError(lastFailure.code, `链 "${chainName}" 所有档位均失败；最后一档错误：${lastFailure.message}`)
@@ -147,12 +218,12 @@ export class ButlerAdapter {
       signal.throwIfAborted()
       let response = await this._fetchStep(url, step, options, controller, signal, true)
       if (!response.ok) {
-        const detail = await readCapped(response, ERROR_BODY_CAP)
+        const detail = redact(await readCapped(response, ERROR_BODY_CAP), step.provider.apiKey)
         // 个别严格网关不认 stream_options：去点重试一次
         if (response.status === 400 && /stream_options/i.test(detail)) {
           response = await this._fetchStep(url, step, options, controller, signal, false)
           if (!response.ok) {
-            const detail2 = await readCapped(response, ERROR_BODY_CAP)
+            const detail2 = redact(await readCapped(response, ERROR_BODY_CAP), step.provider.apiKey)
             throw new AttemptError(attemptErrorCode(response.status, detail2), `HTTP ${response.status}: ${truncate(detail2)}`)
           }
         } else {
@@ -164,7 +235,7 @@ export class ButlerAdapter {
       if (response.body && contentType.includes('text/event-stream')) {
         yield* this._pumpSse(response, translator, signal)
       } else {
-        yield* this._pumpJson(response, translator, signal)
+        yield* this._pumpJson(response, translator, signal, step.provider.apiKey)
       }
     } finally {
       controller.abort() // 收尾/消费方提前退出时释放上游 socket
@@ -185,7 +256,7 @@ export class ButlerAdapter {
       return response
     } catch (error) {
       if (options.signal?.aborted) throw error // 用户取消 → 上层按 aborted 终结
-      const message = errorMessage(error)
+      const message = redact(errorMessage(error), step.provider.apiKey)
       throw new AttemptError('TRANSPORT', `请求 ${url} 失败：${message}`)
     } finally {
       clearTimeout(connectTimer)
@@ -202,10 +273,11 @@ export class ButlerAdapter {
       const text = textDecoder.decode(value, { stream: true })
       const { events, done: sseDone } = sse.feed(text)
       for (const event of events) yield* translator.push(event)
-      if (sseDone) break
+      if (sseDone) { translator.markDone(); break }
     }
     signal?.throwIfAborted?.()
     const tail = sse.end()
+    if (tail.done) translator.markDone() // 无换行尾的 [DONE] 也要算终态
     for (const event of tail.events) yield* translator.push(event)
     yield* translator.end()
   }
@@ -223,7 +295,7 @@ export class ButlerAdapter {
     })
   }
 
-  async *_pumpJson(response, translator, signal) {
+  async *_pumpJson(response, translator, signal, apiKey) {
     const text = await readCapped(response, JSON_BODY_CAP)
     signal?.throwIfAborted?.()
     let json
@@ -231,9 +303,10 @@ export class ButlerAdapter {
       throw new AttemptError('MALFORMED_RESPONSE', '上游返回 200 但响应体不是 JSON（流式请求未被支持且返回了非法负载）')
     }
     if (json && typeof json === 'object' && json.error) {
-      const message = json.error?.message ?? JSON.stringify(json.error).slice(0, 300)
+      const message = redact(json.error?.message ?? truncate(JSON.stringify(json.error)), apiKey)
       throw new AttemptError(attemptErrorCode(json.error?.status ?? 0, message), `上游返回错误负载：${message}`)
     }
+    translator.markDone() // 整包 JSON = 完整响应
     yield* translator.pushFinal(json)
     yield* translator.end()
   }
@@ -254,19 +327,51 @@ export class StreamTranslator {
     this.usage = undefined
     this.finishReason = undefined
     this.sawToolCalls = false
+    /** 流终止判定：finish_reason 或 [DONE] 任一即终态；都没有 → STREAM_CLOSED */
+    this.sawTerminal = false
+  }
+
+  /** [DONE] 帧到达（SseDecoder.done）或整包 JSON 响应完成时调用。 */
+  markDone() {
+    this.sawTerminal = true
   }
 
   *push(event) {
     if (!event || typeof event !== 'object') return
+    if (event.error) throw this._errorEvent(event.error)
     const choice = Array.isArray(event.choices) && event.choices.length > 0 ? event.choices[0] : undefined
     if (choice && typeof choice === 'object') {
       const delta = choice.delta ?? choice.message
       if (delta && typeof delta === 'object') yield* this._pushDelta(delta)
       if (typeof choice.finish_reason === 'string' && choice.finish_reason.length > 0) {
         this.finishReason = choice.finish_reason
+        this.sawTerminal = true
       }
     }
     if (event.usage) this.usage = mapUsage(event.usage) ?? this.usage
+  }
+
+  /** SSE 事件里的 error 负载 → AttemptError（当作上游 in-band 失败，不是正常结束）。 */
+  _errorEvent(error) {
+    const detail = typeof error?.message === 'string' && error.message.length > 0
+      ? error.message
+      : truncate(JSON.stringify(error))
+    const code = this._errorEventCode(error, detail)
+    return new AttemptError(code, `上游在流中返回 error 事件：${detail}`)
+  }
+
+  /** 带内 error 的 code 归一：error.status 优先 → AUTH 文案 → 上下文 → 数字 code → 字符串 code。 */
+  _errorEventCode(error, detail) {
+    if (typeof error?.status === 'number' && error.status >= 400 && error.status < 600) {
+      return attemptErrorCode(error.status, detail)
+    }
+    if (/invalid[_\s-]?api[_\s-]?key|authentication|unauthorized/i.test(`${error?.code ?? ''} ${detail}`)) {
+      return 'AUTH'
+    }
+    if (isContextWindowExceeded(detail)) return 'CONTEXT_WINDOW_EXCEEDED'
+    if (typeof error?.code === 'number') return 'INVALID_RESPONSE'
+    if (typeof error?.code === 'string' && error.code.length > 0) return error.code.toUpperCase()
+    return 'INVALID_RESPONSE'
   }
 
   /** 非流式响应一次性翻译。 */
@@ -287,6 +392,7 @@ export class StreamTranslator {
     if (json?.usage) this.usage = mapUsage(json.usage) ?? this.usage
     if (typeof choice?.finish_reason === 'string' && choice.finish_reason.length > 0) {
       this.finishReason = choice.finish_reason
+      this.sawTerminal = true
     }
   }
 
@@ -325,10 +431,13 @@ export class StreamTranslator {
       this.tools.set(upstreamIndex, entry)
     }
     if (typeof fragment.id === 'string' && fragment.id.length > 0 && entry.id === undefined) entry.id = fragment.id
+    // 函数名：首片全量；重复相同值忽略（全量重发）；不同值视为增量拼接（分片发名）
     const name = typeof fragment.function?.name === 'string' && fragment.function.name.length > 0
       ? fragment.function.name
       : undefined
-    if (name !== undefined && entry.name === undefined) entry.name = name
+    if (name !== undefined) {
+      entry.name = entry.name === undefined ? name : (name === entry.name ? entry.name : entry.name + name)
+    }
     const argsDelta = typeof fragment.function?.arguments === 'string' ? fragment.function.arguments : ''
     if (argsDelta.length > 0) entry.args += argsDelta
 
@@ -357,8 +466,36 @@ export class StreamTranslator {
     yield { type: 'block-end', index, block: type === 'text' ? { type: 'text', text } : { type: 'reasoning', text } }
   }
 
-  /** 冲刷所有 open block、usage、finish。零内容 → 抛 EMPTY_RESPONSE（供链降级）。 */
+  /**
+   * 冲刷所有 open block、usage、finish。所有校验在任何 yield 之前：
+   * 抛错时保证本翻译器尚未产出任何 chunk（上层可安全降级到下一档）。
+   * - 无终态（无 finish_reason 且无 [DONE]）→ STREAM_CLOSED
+   * - 非 max_tokens 收尾时工具参数必须是合法 JSON 对象（空串补 '{}'）→ 否则 MALFORMED_RESPONSE
+   * - 正常终止但零内容 → EMPTY_RESPONSE（供链降级）
+   */
   *end() {
+    if (!this.sawTerminal) {
+      throw new AttemptError('STREAM_CLOSED', '上游流未给出结束标记（无 finish_reason 也无 [DONE]）就关闭了连接')
+    }
+    if (this.finishReason !== 'length' && this.finishReason !== 'max_tokens') {
+      for (const entry of this.tools.values()) {
+        if (typeof entry.args !== 'string' || entry.args.trim().length === 0) {
+          entry.args = '{}'
+          continue
+        }
+        try {
+          const parsed = JSON.parse(entry.args)
+          if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            throw new Error('not a JSON object')
+          }
+        } catch {
+          // 已对外开块的（带 tool_call_id）→ 可重试码（retry 层管重放）；
+          // 未开块（无 id）→ MALFORMED_RESPONSE，链内直接降级不重试
+          const code = entry.started ? 'INVALID_TOOL_ARGUMENTS' : 'MALFORMED_RESPONSE'
+          throw new AttemptError(code, `工具 ${entry.name ?? entry.id ?? `#${entry.dshIndex}`} 的 arguments 不是完整 JSON 对象（可能被截断）：${truncate(entry.args)}`)
+        }
+      }
+    }
     yield* this._closeOpenText()
     for (const entry of this.tools.values()) {
       if (!entry.started) {
@@ -450,7 +587,7 @@ export async function probeProviderChat({ baseUrl, apiKey, model, timeoutMs = 15
     })
     const latencyMs = Date.now() - started
     if (!response.ok) {
-      const detail = await readCapped(response, ERROR_BODY_CAP)
+      const detail = redact(await readCapped(response, ERROR_BODY_CAP), apiKey)
       return { ok: false, latencyMs, error: `HTTP ${response.status}: ${truncate(detail)}` }
     }
     const text = await readCapped(response, 64 * 1024)
@@ -467,7 +604,7 @@ export async function probeProviderChat({ baseUrl, apiKey, model, timeoutMs = 15
     }
   } catch (error) {
     if (signal?.aborted) return { ok: false, latencyMs: Date.now() - started, error: '已取消' }
-    return { ok: false, latencyMs: Date.now() - started, error: errorMessage(error) }
+    return { ok: false, latencyMs: Date.now() - started, error: redact(errorMessage(error), apiKey) }
   } finally {
     clearTimeout(timer)
     controller.abort()
@@ -487,7 +624,7 @@ export async function discoverProviderModels({ baseUrl, apiKey, timeoutMs = 15_0
       redirect: 'error',
     })
     if (!response.ok) {
-      const detail = await readCapped(response, ERROR_BODY_CAP)
+      const detail = redact(await readCapped(response, ERROR_BODY_CAP), apiKey)
       return { models: [], error: `HTTP ${response.status}: ${truncate(detail)}` }
     }
     const text = await readCapped(response, 2 * 1024 * 1024)
@@ -499,7 +636,7 @@ export async function discoverProviderModels({ baseUrl, apiKey, timeoutMs = 15_0
     return { models: [...new Set(models)], error: models.length === 0 ? '响应里没有可识别的模型清单' : undefined }
   } catch (error) {
     if (signal?.aborted) return { models: [], error: '已取消' }
-    return { models: [], error: errorMessage(error) }
+    return { models: [], error: redact(errorMessage(error), apiKey) }
   } finally {
     clearTimeout(timer)
     controller.abort()

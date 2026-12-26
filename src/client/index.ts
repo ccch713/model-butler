@@ -66,6 +66,7 @@ const MB_CSS = `
 .mb-iconbtn{border:none;background:none;color:var(--dsw-alias-text-disabled);font-size:13px;cursor:pointer;padding:2px 6px;border-radius:5px}
 .mb-iconbtn:hover:not(:disabled){color:#e74c3c}
 .mb-iconbtn:disabled{opacity:.35;cursor:not-allowed}
+.mb-iconbtn.mb-danger{color:#e74c3c;font-weight:600}
 .mb-chain-foot{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);flex-wrap:wrap}
 .mb-addstep{border:none;background:none;color:var(--dsw-alias-brand-primary);font-size:12px;cursor:pointer;padding:0}
 .mb-addstep:hover{text-decoration:underline}
@@ -162,6 +163,28 @@ function pick(d: any): any {
     if (d && typeof d === 'object' && d.data !== undefined && d.data !== null) return d.data
   } catch (e) { /* ignore */ }
   return d
+}
+
+/**
+ * 读响应（Host 侧约定：失败回非 2xx 且 body 带 error 字段）：
+ * err = 非 2xx 或 body.error/message/detail 非空时的错误文本，正常为 ''；
+ * body = 解析出的 JSON（供调用方复用——响应体只读一次，不能又 text 又 json）。
+ * body 非 JSON 不算错（2xx 时）；网络层异常由调用方的 try/catch 兜住。
+ */
+async function readResponse(r: any): Promise<{ err: string; body: any }> {
+  try {
+    let body: any = null
+    let msg = ''
+    try {
+      const text = await r.text()
+      try { body = text ? JSON.parse(text) : null } catch (e) { body = null }
+      msg = body ? String(body.error || body.message || body.detail || (body.data && (body.data.error || body.data.message)) || '') : ''
+    } catch (e) { /* body 读不到：仅按状态码判断 */ }
+    if (!r.ok) return { err: msg || ('HTTP ' + (r && r.status)), body: body }
+    return { err: msg, body: body }
+  } catch (e) {
+    return { err: r && r.ok ? '' : ('HTTP ' + (r && r.status)), body: null }
+  }
 }
 
 function normProviders(raw: any): any[] {
@@ -310,7 +333,7 @@ function discChipText(entries: any[]): string {
 const VENDOR_TEMPLATES: any[] = [
   { id: 'minimax', name: 'MiniMax', baseUrl: 'https://api.minimax.chat/v1', desc: 'MiniMax 开放平台 · OpenAI 兼容' },
   { id: 'zhipu', name: '智谱 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', desc: 'GLM 系列 · OpenAI 兼容' },
-  { id: 'mimo', name: '小米 MiMo', baseUrl: 'https://api.xiaomi.com/v1', desc: 'MiMo 系列 · OpenAI 兼容（端点以官方文档为准）' },
+  { id: 'mimo', name: '小米 MiMo', baseUrl: 'https://token-plan-cn.xiaomimimo.com/v1', desc: 'MiMo 系列 · OpenAI 兼容' },
   { id: 'custom', name: 'OpenAI 兼容自定义', baseUrl: '', desc: '任意 OpenAI 兼容端点（vLLM / 中转服务等）' },
 ]
 
@@ -479,14 +502,14 @@ function ProviderWizard(props: any) {
   }
   async function createAndDiscover() {
     try {
-      // ③ POST providers + 自动 POST discover
+      // ③ POST providers + 自动 POST discover（失败解析 body.error，成功复用 body 拿 id）
       const r = await fetch('/api/model-butler/providers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: String(name).trim(), type: 'openai-compatible', baseUrl: String(baseUrl).trim(), apiKey: String(apiKey).trim() }),
       })
-      if (!r.ok) throw new Error('HTTP ' + r.status)
-      const j: any = await r.json().catch(() => null)
+      const { err: cErr, body: j } = await readResponse(r)
+      if (cErr) throw new Error(cErr)
       const d = pick(j) || {}
       let provId: any = d.id || (d.provider && d.provider.id) || ''
       const snap: any = await props.reload()
@@ -497,7 +520,9 @@ function ProviderWizard(props: any) {
       if (!provId) throw new Error('创建请求成功但未取到厂商 id，请刷新后重试')
       setW(Object.assign({}, wiz, { step: 3, provId: String(provId), creating: false, discovering: true, error: '' }))
       const dr = await fetch('/api/model-butler/providers/' + encodeURIComponent(String(provId)) + '/discover', { method: 'POST' })
-      if (!dr.ok) throw new Error('模型列表获取失败（HTTP ' + dr.status + '），可稍后在厂商卡片点「获取模型列表」重试')
+      // 失败可见（P1）：非 2xx 或 body.error 非空都按失败展示在向导 error 行
+      const { err: dErr } = await readResponse(dr)
+      if (dErr) throw new Error('模型列表获取失败：' + dErr + '（可稍后在厂商卡片点「获取模型列表」重试）')
       await props.reload()
       setW(Object.assign({}, wiz, { step: 3, provId: String(provId), creating: false, discovering: false, error: '' }))
     } catch (e: any) {
@@ -605,12 +630,24 @@ function Panel(_props: any) {
   const [discEdit, setDiscEdit] = React.useState<any>(null)
   const [wiz, setWiz] = React.useState<any>(null)
   const [busy, setBusy] = React.useState<string>('')
+  const [delArm, setDelArm] = React.useState<string>('')
   const [toast, setToast] = React.useState<string>('')
   const toastTimer = React.useRef<any>(null)
+  const delArmTimer = React.useRef<any>(null)
 
   React.useEffect(() => {
     ensureStyle()
     reload()
+  }, [])
+
+  // 组件卸载时清理定时器，避免对已卸载组件 setState
+  React.useEffect(() => {
+    return () => {
+      try {
+        if (toastTimer.current) { clearTimeout(toastTimer.current); toastTimer.current = null }
+        if (delArmTimer.current) { clearTimeout(delArmTimer.current); delArmTimer.current = null }
+      } catch (e) { /* ignore */ }
+    }
   }, [])
 
   function showToast(msg: string) {
@@ -657,7 +694,8 @@ function Panel(_props: any) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chains: nextChains }),
       })
-      if (!r.ok) throw new Error('HTTP ' + r.status)
+      const { err } = await readResponse(r)
+      if (err) throw new Error(err)
       showToast(okMsg)
       await reload()
     } catch (e: any) {
@@ -702,7 +740,8 @@ function Panel(_props: any) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ discounts: nextMap }),
       })
-      if (!r.ok) throw new Error('HTTP ' + r.status)
+      const { err } = await readResponse(r)
+      if (err) throw new Error(err)
       showToast('优惠时段已保存')
       await reload()
     } catch (e: any) {
@@ -716,7 +755,9 @@ function Panel(_props: any) {
     setBusy('discover:' + provId)
     try {
       const r = await fetch('/api/model-butler/providers/' + encodeURIComponent(provId) + '/discover', { method: 'POST' })
-      if (!r.ok) throw new Error('HTTP ' + r.status)
+      // 失败可见（P1）：非 2xx 或 body.error 非空都按失败展示，不弹成功 toast
+      const { err } = await readResponse(r)
+      if (err) throw new Error(err)
       showToast('模型列表已更新')
       await reload()
     } catch (e: any) {
@@ -726,20 +767,34 @@ function Panel(_props: any) {
     }
   }
 
+  /** 删除两态确认：武装 3s 后自动复位——红态不滞留（R3-3） */
+  function armDelete(id: string) {
+    try {
+      setDelArm(id)
+      if (delArmTimer.current) clearTimeout(delArmTimer.current)
+      delArmTimer.current = setTimeout(() => {
+        try { setDelArm('') } catch (e) { /* ignore */ }
+      }, 3000)
+    } catch (e) { console.error('[model-butler] armDelete failed', e) }
+  }
+
   async function deleteProvider(prov: any) {
     try {
       const id = prov && prov.id
       if (id === undefined || id === null) return
-      if (!confirm('删除厂商「' + String(prov.name || prov.id) + '」？其凭据与模型列表将被移除。')) return
       setBusy('del:' + String(id))
       const r = await fetch('/api/model-butler/providers/' + encodeURIComponent(String(id)), { method: 'DELETE' })
-      if (!r.ok) throw new Error('HTTP ' + r.status)
+      const { err } = await readResponse(r)
+      if (err) throw new Error(err)
       showToast('已删除厂商')
       await reload()
     } catch (e: any) {
       setSt((s: any) => Object.assign({}, s, { error: '删除厂商失败：' + (e && e.message ? e.message : String(e)) }))
     } finally {
       setBusy('')
+      // 执行（无论成败）即复位武装态并清掉超时器（R3-3）
+      if (delArmTimer.current) { clearTimeout(delArmTimer.current); delArmTimer.current = null }
+      setDelArm('')
     }
   }
 
@@ -803,7 +858,7 @@ function Panel(_props: any) {
       ),
       h('div', { className: 'mb-chain-foot' },
         h('button', { className: 'mb-addstep', onClick: openPicker }, '＋ 添加模型'),
-        h('span', { className: 'mb-chain-total' }, '顺序即优先级：主档 → 备选 → 兜底'),
+        h('span', { className: 'mb-chain-total' }, '顺序为降级顺序；优惠时段内的档会自动优先尝试'),
       ),
     )
   }
@@ -824,7 +879,7 @@ function Panel(_props: any) {
         ['主会话', '子代理', '辅助模型'].map((c: string) => h('span', { key: c, className: 'mb-caller' }, c)),
         h('span', { className: 'mb-arrow' }, '→'),
         h('code', { className: 'mb-target' }, 'standard / deep'),
-        h('span', { className: 'mb-caller-note' }, '系统按任务类型选链，用户无需逐槽配置'),
+        h('span', { className: 'mb-caller-note' }, '两条链按配置顺序尝试，失败自动切换下一档；命中优惠时段的档自动优先'),
       ),
     )
   }
@@ -836,13 +891,20 @@ function Panel(_props: any) {
     return h('div', { key: id + ':' + idx, className: 'mb-provcard' },
       h('div', { className: 'mb-prov-head' },
         h('span', { className: 'mb-prov-name' }, String((p && (p.name || p.display_name)) || id || '未命名厂商')),
-        h('span', { className: 'mb-prov-type' }, String((p && p.type) || 'openai-compatible')),
+        h('span', { className: 'mb-prov-type' }, String((p && (p.type || p.api)) || 'openai-compatible')),
         h('span', { style: { flex: 1 } }),
         h('button', {
-          className: 'mb-iconbtn',
+          className: 'mb-iconbtn' + (delArm === id ? ' mb-danger' : ''),
+          title: delArm === id ? '再点一次执行删除' : '删除厂商（两次点击确认）',
           disabled: busy.indexOf('del:') === 0 || busy.indexOf('discover:') === 0,
-          onClick: () => { try { deleteProvider(p) } catch (e) { console.error(e) } },
-        }, '删除'),
+          onClick: () => {
+            try {
+              // 两态确认（沙箱 iframe 里 confirm() 可能恒 false）：首击武装、再击执行
+              if (delArm === id) deleteProvider(p)
+              else armDelete(id)
+            } catch (e) { console.error(e) }
+          },
+        }, delArm === id ? '确认删除' : '删除'),
       ),
       h('div', { className: 'mb-prov-body' },
         h('div', { className: 'mb-field' },
@@ -1005,6 +1067,5 @@ export function apply(ctx: any) {
         })
       } catch (e) { console.error('[model-butler] settings.section inject failed', e) }
     }, 'model-butler: settings.section')
-    console.log('[model-butler] client registered (settings.section: model-butler)')
   } catch (e) { console.error('[model-butler] apply failed', e) }
 }

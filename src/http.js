@@ -143,9 +143,10 @@ export function registerRoutes(ctx, store) {
         const state = await store.get()
         const provider = state.providers.find((p) => p.id === id)
         if (!provider) return void sendJson(res, 404, { error: `provider "${id}" 不存在` })
-        if (provider.apiKey.length === 0) return void sendJson(res, 200, { models: [], error: '该 provider 尚未保存 apiKey' })
+        if (provider.apiKey.length === 0) return void sendJson(res, 400, { error: '该 provider 尚未保存 apiKey' })
         const { models, error } = await discoverProviderModels({ baseUrl: provider.baseUrl, apiKey: provider.apiKey })
-        if (error !== undefined) return void sendJson(res, 200, { models: [], error })
+        // 失败是失败：502 带原因，不伪装成 200 空清单（client 按 error 分支提示）
+        if (error !== undefined) return void sendJson(res, 502, { error })
         if (models.length > 0) {
           await store.update((s) => {
             const hit = s.providers.find((p) => p.id === id)
@@ -210,9 +211,17 @@ export function registerRoutes(ctx, store) {
         await dispatch(req, res)
       } catch (error) {
         const status = typeof error?.status === 'number' && error.status >= 400 && error.status < 600 ? error.status : 500
-        logger?.warn?.(`[model-butler] ${req.method} ${req.url} 失败: ${error?.message ?? error}`)
-        if (!res.headersSent) sendJson(res, status, { error: error?.message ?? '内部错误' })
-        else res.destroy()
+        // 5xx 不回显内部细节（可能带路径/堆栈），完整原因只进日志
+        const message = status >= 500 ? '内部错误' : (error?.message ?? '请求失败')
+        logger?.warn?.(`[model-butler] ${req.method} ${req.url} 失败（${status}）: ${error?.message ?? error}`)
+        if (!res.headersSent) {
+          const payload = status === 400
+            ? { error: message, code: error?.code ?? 'INVALID_REQUEST' }
+            : { error: message }
+          sendJson(res, status, payload)
+        } else {
+          res.destroy()
+        }
       }
     },
   }), 'model-butler: http routes')
@@ -226,7 +235,7 @@ function decodePath(text) {
   }
 }
 
-/** POST /providers：新增或更新（按 id 或 slug(name)）。 */
+/** POST /providers：新增或更新。新建撞 slug 自动加 `-2`/`-3` 后缀；换 baseUrl 必须同时重传 apiKey。 */
 export async function upsertProvider(store, body) {
   const name = typeof body.name === 'string' ? body.name.trim() : ''
   const baseUrlRaw = typeof body.baseUrl === 'string' ? body.baseUrl.trim() : ''
@@ -243,17 +252,35 @@ export async function upsertProvider(store, body) {
   const models = Array.isArray(body.models)
     ? body.models.filter((m) => typeof m === 'string' && m.length > 0)
     : undefined
-  const id = typeof body.id === 'string' && body.id.trim().length > 0 ? body.id.trim() : slugify(name)
+  const explicitId = typeof body.id === 'string' && body.id.trim().length > 0
+  let id = explicitId ? body.id.trim() : slugify(name)
+  if (explicitId && slugify(id) !== id) {
+    throw httpError(400, `id 必须是 slug（小写字母/数字/连字符）：${id}`)
+  }
 
   await store.update((state) => {
     const existing = state.providers.find((p) => p.id === id)
-    if (existing) {
+    if (existing && explicitId) {
+      // 显式指定 id 且已存在 → 更新语义
+      const baseUrlChanged = existing.baseUrl !== baseUrl
+      if (baseUrlChanged && typeof body.apiKey !== 'string') {
+        throw httpError(400, `provider "${id}" 的 baseUrl 发生变化，必须同时提供新 apiKey（防止旧 key 误发新端点）`)
+      }
+      if (baseUrlChanged && apiKey.length === 0) {
+        throw httpError(400, `provider "${id}" 的 baseUrl 发生变化，apiKey 不能为空`)
+      }
       existing.name = name
       existing.baseUrl = baseUrl
       existing.api = api
       if (body.apiKey !== undefined) existing.apiKey = apiKey
       if (models !== undefined) existing.models = models
     } else {
+      // 新建语义：未显式指定 id 时 slug 撞已有厂商 → 自动加后缀，绝不静默覆盖
+      if (!explicitId && existing) {
+        const base = id
+        let n = 2
+        while (state.providers.some((p) => p.id === id)) id = `${base}-${n++}`
+      }
       const provider = normalizeProvider({ id, name, baseUrl, api, apiKey, models: models ?? [] })
       if (!provider) throw httpError(400, 'provider 字段不完整')
       state.providers.push(provider)

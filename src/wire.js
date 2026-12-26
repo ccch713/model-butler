@@ -140,11 +140,13 @@ function toNum(v) {
   return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined
 }
 
-/** OpenAI finish_reason → DSH FinishReason。 */
+/** OpenAI finish_reason → DSH FinishReason。content_filter 映射成 error（带 failure），不伪装成正常 stop。 */
 export function mapFinishReason(reason, sawToolCalls) {
   switch (reason) {
     case 'length': return { kind: 'max-tokens' }
     case 'tool_calls': case 'function_call': return { kind: 'tool-calls' }
+    case 'content_filter':
+      return { kind: 'error', failure: { message: '上游内容过滤拦截了本次输出（content_filter）', code: 'CONTENT_REFUSED' } }
     default: return sawToolCalls ? { kind: 'tool-calls' } : { kind: 'stop' }
   }
 }
