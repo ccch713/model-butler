@@ -1,0 +1,6 @@
+# Model Butler（模型管家）— DSH bundle 补丁层
+# 入口：设置 → Model Butler（settings.section）
+- insert:
+    - id: model-butler
+      name: '@deepddw/model-butler'
+      config: {}

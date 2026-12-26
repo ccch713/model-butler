@@ -1,0 +1,613 @@
+<!doctype html>
+<html lang="zh-CN" data-zcode-design>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Model Butler · 模型管家 · 设置页 Demo v2</title>
+<style>
+:root{
+  --accent:#2563eb;
+  --accent-soft:#eef4ff;
+  --ink:#1a1d23;
+  --ink-2:#5c6370;
+  --ink-3:#8b919c;
+  --bg:#ffffff;
+  --side:#f7f8fa;
+  --line:#e5e7eb;
+  --line-2:#d5d9e0;
+  --ok:#12805c;
+  --ok-soft:#e8f6ef;
+  --warn:#a16207;
+  --warn-soft:#fdf6e3;
+  --err:#c0392b;
+  --radius:10px;
+  --radius-sm:7px;
+  --fs:13px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font:var(--fs)/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer}
+input,select{font:inherit;color:inherit}
+[hidden]{display:none !important}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+code{font-size:12px;background:#f1f3f5;border:1px solid var(--line);border-radius:4px;padding:1px 5px}
+
+/* settings shell */
+.settings{display:flex;min-height:100vh}
+.side{width:212px;flex:none;background:var(--side);border-right:1px solid var(--line);padding:18px 10px 14px;display:flex;flex-direction:column;gap:2px;position:sticky;top:0;height:100vh;overflow:auto}
+.side-title{font-size:12px;color:var(--ink-3);padding:0 10px 8px;letter-spacing:.4px}
+.nav-item{border:0;background:transparent;text-align:left;padding:7px 10px;border-radius:7px;color:var(--ink-2);font-size:13px;display:flex;align-items:center;gap:8px}
+.nav-item:hover{background:#eef0f3}
+.nav-item.on{background:#e7ecf5;color:var(--ink);font-weight:600}
+.nav-spacer{flex:1}
+.side-foot{padding:10px 8px 0;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px}
+.conn-line{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--ink-2)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--ink-3);flex:none}
+.dot.ok{background:var(--ok)}
+.seg{display:flex;border:1px solid var(--line-2);border-radius:7px;overflow:hidden;background:#fff}
+.seg button{flex:1;border:0;background:transparent;padding:4px 0;font-size:11.5px;color:var(--ink-2)}
+.seg button.on{background:var(--ink);color:#fff}
+.side-note{font-size:11px;color:var(--ink-3);line-height:1.45}
+
+.main{flex:1;min-width:0;padding:28px 40px 64px}
+@media (max-width:860px){
+  .settings{flex-direction:column}
+  .side{width:auto;height:auto;position:static;flex-direction:row;align-items:center;flex-wrap:wrap;padding:10px 14px;gap:4px;border-right:0;border-bottom:1px solid var(--line)}
+  .side-title{display:none}
+  .side-foot{flex-direction:row;align-items:center;border-top:0;padding:0 0 0 8px;margin-left:auto}
+  .side-note{display:none}
+  .main{padding:18px 16px 48px}
+}
+.wrap{max-width:860px}
+h1{font-size:19px;margin:0 0 4px;font-weight:650}
+.lead{color:var(--ink-2);font-size:12.5px;margin:0 0 22px}
+
+/* section */
+.block{margin-bottom:26px}
+.block-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.block-title{font-size:14px;font-weight:650}
+.block-sub{font-size:12px;color:var(--ink-3)}
+
+/* chain card */
+.chain{border:1px solid var(--line);border-radius:var(--radius);background:#fff;overflow:hidden;margin-bottom:17px}
+.chain-head{display:flex;align-items:center;gap:10px;padding:11px 14px;flex-wrap:wrap}
+.alias{font-size:11.5px;font-weight:600;border-radius:5px;padding:1px 7px;background:#f1f3f5;border:1px solid var(--line);color:var(--ink);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.alias.std{background:var(--accent-soft);border-color:#cddbfb;color:#1d4ed8}
+.chain-name{font-weight:650;font-size:13.5px}
+.chain-hint{font-size:11.5px;color:var(--ink-3)}
+.chain-head .spacer{flex:1}
+.chain-steps{border-top:1px solid var(--line)}
+.step{display:flex;align-items:center;gap:10px;padding:9px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.step:last-child{border-bottom:0}
+.step .idx{width:18px;height:18px;border-radius:50%;border:1px solid var(--line-2);display:grid;place-items:center;font-size:11px;color:var(--ink-2);flex:none}
+.step .prov{font-size:12px;color:var(--ink-2);min-width:74px}
+.step .model{font-size:12.5px;font-weight:600}
+.tag{font-size:11px;padding:1px 6px;border-radius:4px;border:1px solid var(--line);color:var(--ink-2);background:#fafbfc}
+.tag.primary{background:var(--accent-soft);border-color:#cddbfb;color:#1d4ed8}
+.step .facts{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.fact{font-size:11px;color:var(--ink-2);background:#fafbfc;border:1px solid var(--line);border-radius:5px;padding:1px 6px;white-space:nowrap}
+.fact.warn{background:var(--warn-soft);border-color:#f0deaa;color:var(--warn)}
+.fact.ok{background:var(--ok-soft);border-color:#bfe5d3;color:var(--ok)}
+.fact.discount{background:#f0fdf4;border-color:#bbf7d0;color:#166534}
+.icon-btn{border:0;background:transparent;color:var(--ink-3);padding:2px 4px;border-radius:5px}
+.icon-btn:hover{background:#f1f3f5;color:var(--ink)}
+.chain-foot{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px solid var(--line);background:#fbfcfd;flex-wrap:wrap}
+.add-step{border:0;background:transparent;color:var(--accent);font-size:12px;padding:0}
+.add-step:hover{text-decoration:underline}
+.chain-total{font-size:11.5px;color:var(--ink-3);margin-left:auto}
+
+/* callers strip */
+.callers{border:1px solid var(--line);border-radius:var(--radius);padding:10px 14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#fbfcfd}
+.callers .c-label{font-size:12px;color:var(--ink-3);margin-right:2px}
+.caller{font-size:12px;border:1px solid var(--line);background:#fff;border-radius:999px;padding:2px 9px;color:var(--ink-2)}
+.arrow{color:var(--ink-3);font-size:12px}
+.target{font-size:12px;font-weight:600}
+.target code{font-size:11px}
+
+/* providers */
+.prov{border:1px solid var(--line);border-radius:var(--radius);margin-bottom:12px;overflow:hidden}
+.prov-head{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.prov-name{font-weight:650;font-size:13px}
+.prov-type{font-size:11.5px;color:var(--ink-3)}
+.prov-head .spacer{flex:1}
+.pill{font-size:11px;border-radius:999px;padding:1px 8px;border:1px solid var(--line)}
+.pill.ok{background:var(--ok-soft);border-color:#bfe5d3;color:var(--ok)}
+.prov-body{padding:10px 14px;display:grid;gap:8px}
+.field{display:grid;grid-template-columns:86px 1fr;gap:10px;align-items:center}
+.field label{font-size:12px;color:var(--ink-2)}
+.field input{width:100%;padding:5px 8px;border:1px solid var(--line-2);border-radius:6px;background:#fff;font-size:12px}
+.field input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 2px rgba(37,99,235,.12)}
+.inline-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.btn{border:1px solid var(--line-2);background:#fff;border-radius:7px;padding:5px 10px;font-size:12px;color:var(--ink)}
+.btn:hover{background:#f7f8fa}
+.btn.primary{border-color:var(--ink);background:var(--ink);color:#fff}
+.btn.primary:hover{opacity:.9}
+.btn.link{border:0;background:transparent;color:var(--accent);padding:4px 0}
+.prov-meta{font-size:11.5px;color:var(--ink-2);display:flex;gap:10px;flex-wrap:wrap}
+.prov-meta .m{display:inline-flex;align-items:center;gap:4px}
+.prov-models{font-size:11.5px;color:var(--ink-3);border-top:1px dashed var(--line);padding-top:8px}
+.disc-block{border-top:1px dashed var(--line);padding-top:8px;display:flex;flex-direction:column;gap:4px}
+.disc-title{font-size:11.5px;color:var(--ink-3)}
+.disc-row{display:flex;gap:8px;align-items:center;font-size:12px;flex-wrap:wrap}
+.disc-sum{color:var(--ink-2);font-size:11.5px}
+
+/* usage table */
+table{width:100%;border-collapse:collapse;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+th{text-align:left;padding:7px 12px;font-size:11.5px;color:var(--ink-2);font-weight:600;background:#fafbfc;border-bottom:1px solid var(--line)}
+td{padding:7px 12px;font-size:12px;border-bottom:1px solid var(--line)}
+tr:last-child td{border-bottom:0}
+.summary-line{display:flex;gap:18px;font-size:12px;color:var(--ink-2);margin-bottom:10px;flex-wrap:wrap}
+.summary-line b{color:var(--ink)}
+
+/* modal */
+.overlay{position:fixed;inset:0;background:rgba(20,22,26,.35);display:flex;align-items:center;justify-content:center;padding:18px;z-index:20}
+.modal{width:min(560px,100%);max-height:88vh;overflow:auto;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 18px 60px rgba(0,0,0,.18)}
+.modal-h{display:flex;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.modal-h h3{margin:0;font-size:13.5px;font-weight:650}
+.modal-h .close{margin-left:auto;border:0;background:transparent;width:26px;height:26px;border-radius:6px;color:var(--ink-2)}
+.modal-h .close:hover{background:#f2f4f6}
+.modal-b{padding:14px 16px}
+.modal-f{display:flex;gap:8px;justify-content:flex-end;padding:11px 16px;border-top:1px solid var(--line)}
+.steps{display:flex;gap:12px;font-size:11.5px;color:var(--ink-3);margin-bottom:12px;flex-wrap:wrap}
+.steps .s{display:flex;align-items:center;gap:5px}
+.steps .s .n{width:17px;height:17px;border-radius:50%;border:1px solid var(--line-2);display:grid;place-items:center;font-size:10.5px}
+.steps .s.on{color:var(--ink)}
+.steps .s.on .n{background:var(--ink);border-color:var(--ink);color:#fff}
+.steps .s.done{color:var(--ok)}
+.vendors{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+@media (max-width:520px){.vendors{grid-template-columns:1fr}}
+.vendor{border:1px solid var(--line);border-radius:8px;padding:10px 12px;text-align:left;background:#fff}
+.vendor:hover{border-color:var(--line-2)}
+.vendor.sel{border-color:var(--accent);box-shadow:0 0 0 2px rgba(37,99,235,.14)}
+.vendor b{display:block;font-size:12.5px}
+.vendor span{font-size:11px;color:var(--ink-3)}
+.mlist{border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.mrow{display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid var(--line);font-size:12.5px}
+.mrow:last-child{border-bottom:0}
+.mrow .desc{margin-left:auto;font-size:11px;color:var(--ink-3)}
+.loading{padding:14px;color:var(--ink-2);font-size:12.5px;display:flex;gap:8px;align-items:center}
+.spin{width:13px;height:13px;border-radius:50%;border:2px solid var(--line-2);border-top-color:var(--accent);animation:sp .8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.spin{animation:none}}
+.map-row{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12.5px}
+.map-row select{padding:5px 8px;border:1px solid var(--line-2);border-radius:6px;font-size:12px;flex:1}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:#fff;font-size:12px;padding:7px 13px;border-radius:999px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:30}
+.toast.show{opacity:1}
+.foot{color:var(--ink-3);font-size:11px;margin-top:26px}
+</style>
+</head>
+<body>
+<div class="settings">
+  <aside class="side">
+    <div class="side-title">设置</div>
+    <button class="nav-item on" data-nav="chains">Model Butler</button>
+    <button class="nav-item" data-nav="providers">厂商与凭据</button>
+    <button class="nav-item" data-nav="usage">用量</button>
+    <div class="nav-spacer"></div>
+    <div class="side-foot">
+      <div class="conn-line"><span class="dot ok" id="connDot"></span><span id="connTxt">deepDDW 已连接 · 127.0.0.1:8600</span></div>
+      <div class="seg" role="group" aria-label="演示形态切换">
+        <button id="btnSolo" aria-pressed="false">仅 DSH</button>
+        <button id="btnCombo" class="on" aria-pressed="true">+ deepDDW</button>
+      </div>
+      <div class="side-note">演示数据 · 设置页 Demo v2</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="wrap">
+      <section id="view-chains">
+        <h1>Model Butler <span style="font-size:13px;font-weight:500;color:var(--ink-3)">模型管家</span></h1>
+        <p class="lead">Model Butler · 用最新的模型，薅尽羊毛 —— 配置 <code>standard</code> 日常低成本链与 <code>deep</code> 深度思考链。主会话、子代理、辅助模型都走这两条链，失败自动切换下一档。</p>
+
+        <div class="block">
+          <div class="block-head"><span class="block-title">两条链</span><span class="block-sub">点“编辑”调整链路顺序；点“添加模型”加备选档</span></div>
+
+          <div class="chain" id="chain-standard"></div>
+          <div class="chain" id="chain-deep"></div>
+
+          <div class="callers">
+            <span class="c-label">调用方</span>
+            <span class="caller">主会话</span>
+            <span class="caller">子代理</span>
+            <span class="caller">辅助模型</span>
+            <span class="arrow">→</span>
+            <span class="target"><code>standard</code> / <code>deep</code></span>
+            <span style="font-size:11.5px;color:var(--ink-3);margin-left:4px">系统按任务类型选链，用户无需逐槽配置</span>
+          </div>
+        </div>
+      </section>
+
+      <section id="view-providers" hidden>
+        <h1>厂商与凭据</h1>
+        <p class="lead">选厂商 → 粘 API Key → 自动获取模型列表；单价、积分/token、5 小时窗口会自动从厂商配置中抓取并显示在模型链里。</p>
+        <div class="block-head"><span class="block-title">已接入厂商</span><span class="block-sub">Key 只存本机，仅显示末 4 位</span></div>
+        <div id="provList"></div>
+        <button class="btn primary" id="btnAddProv">添加厂商</button>
+      </section>
+
+      <section id="view-usage" hidden>
+        <h1>用量</h1>
+        <p class="lead" id="usageLead">按物理模型逐笔入账，可看每条链走到的档位与花费。</p>
+        <div id="usageBody"></div>
+      </section>
+
+      <p class="foot">Model Butler · 模型管家 · DSH 插件 · 设置页 Demo v2 · 示例数据</p>
+    </div>
+  </main>
+</div>
+
+<!-- 编辑链 modal -->
+<div class="overlay" id="editModal" hidden role="dialog" aria-modal="true">
+  <div class="modal">
+    <div class="modal-h"><h3 id="editTitle">编辑 standard 链</h3><button class="close" id="editClose" aria-label="关闭">✕</button></div>
+    <div class="modal-b" id="editBody"></div>
+    <div class="modal-f">
+      <button class="btn" id="editCancel">取消</button>
+      <button class="btn primary" id="editSave">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 添加厂商向导 -->
+<div class="overlay" id="wizard" hidden role="dialog" aria-modal="true">
+  <div class="modal">
+    <div class="modal-h"><h3>添加厂商</h3><button class="close" id="wizClose" aria-label="关闭">✕</button></div>
+    <div class="modal-b">
+      <div class="steps" id="wizSteps"></div>
+      <div id="wizBody"></div>
+    </div>
+    <div class="modal-f">
+      <button class="btn" id="wizBack">上一步</button>
+      <button class="btn primary" id="wizNext">下一步</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="discModal" hidden role="dialog" aria-modal="true">
+  <div class="modal">
+    <div class="modal-h"><h3 id="discTitle">优惠时段</h3><button class="close" id="discClose" aria-label="关闭">✕</button></div>
+    <div class="modal-b">
+      <div id="discRows"></div>
+      <button class="btn" id="discAdd">＋ 添加时段</button>
+      <p style="font-size:11.5px;color:var(--ink-3);margin:10px 0 0">可给同一模型设多个优惠时段，每个时段各自一个折扣（北京时间，填 50 = 5 折）。</p>
+    </div>
+    <div class="modal-f">
+      <button class="btn" id="discCancel">取消</button>
+      <button class="btn primary" id="discSave">保存</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+(function(){
+  var VENDORS = [
+    {id:'minimax', name:'MiniMax', type:'订阅制 · 5 小时窗口', base:'https://api.minimaxi.com/v1',
+     price:'¥1 / ¥4 每百万', window:'5 小时窗口', credits:'—', models:[['MiniMax-M4','旗舰 · 深度'],['DeepSeek-Flash','低耗 · 日常'],['MiniMax-M3.1-Flash','均衡']]},
+    {id:'zhipu', name:'智谱 GLM', type:'编码计划 · 积分制', base:'https://open.bigmodel.cn/api/coding/paas/v4',
+     price:'¥1.5 / ¥6 每百万', window:'周窗口', credits:'1 积分 ≈ 5,200 tokens', models:[['glm-5.3-flash','低配 · 日常'],['glm-5.4','高配 · 深度']]},
+    {id:'mimo', name:'小米 MiMo', type:'Token Plan · 积分制', base:'https://token-plan-cn.xiaomimimo.com/v1',
+     price:'¥1 / ¥2 每百万', window:'月窗口', credits:'1 积分 ≈ 5,000 tokens', models:[['mimo-v2.6-flash','低配 · 日常'],['mimo-v2.6-pro','高配 · 刀刃']]},
+    {id:'custom', name:'OpenAI 兼容', type:'自定义端点', base:'https://', price:'—', window:'—', credits:'—', models:[['your-model-id','来自 /models']]}
+  ];
+
+  var S = {
+    view:'chains',
+    mode:'combo',
+    providers:[
+      {id:'minimax', name:'MiniMax', type:'订阅制 · 5 小时窗口', base:'https://api.minimaxi.com/v1', key:'sk-cp-············4Hxn', price:'¥1 / ¥4 每百万', window:'5 小时窗口 · 已用 62% · 14:32 重置', credits:'—', models:3, used:62},
+      {id:'zhipu', name:'智谱 GLM', type:'编码计划 · 积分制', base:'https://open.bigmodel.cn/api/coding/paas/v4', key:'••••••••••••••••2b7e', price:'¥1.5 / ¥6 每百万', window:'周窗口', credits:'1 积分 ≈ 5,200 tokens', models:2, used:38},
+      {id:'mimo', name:'小米 MiMo', type:'Token Plan · 积分制', base:'https://token-plan-cn.xiaomimimo.com/v1', key:'tp-c6kuzau··········w15x', price:'¥1 / ¥2 每百万', window:'月窗口', credits:'1 积分 ≈ 5,000 tokens', models:2, used:21}
+    ],
+    chains:{
+      standard:[
+        {provider:'MiniMax', model:'DeepSeek-Flash', tag:'主档', price:'¥1 / ¥4', fact:'5h 窗口 62%'},
+        {provider:'智谱 GLM', model:'glm-5.3-flash', tag:'备选', price:'¥1.5 / ¥6', fact:'积分 1:5.2k'},
+        {provider:'小米 MiMo', model:'mimo-v2.6-flash', tag:'兜底', price:'¥1 / ¥2', fact:'积分 1:5k'}
+      ],
+      deep:[
+        {provider:'MiniMax', model:'MiniMax-M4', tag:'主档', price:'¥4 / ¥16', fact:'5h 窗口 62%'},
+        {provider:'智谱 GLM', model:'glm-5.4', tag:'备选', price:'¥4 / ¥12', fact:'积分 1:5.2k'},
+        {provider:'小米 MiMo', model:'mimo-v2.6-pro', tag:'兜底', price:'¥3 / ¥6', fact:'积分 1:5k'}
+      ]
+    },
+    discounts:{
+      'minimax::DeepSeek-Flash':[{start:'00:30',end:'08:30',pct:50},{start:'12:00',end:'14:00',pct:20}],
+      'zhipu::glm-5.3-flash':[{start:'22:00',end:'08:00',pct:20}]
+    },
+    usage:[
+      ['standard','DeepSeek-Flash','MiniMax','1.82M','¥1.10','主档'],
+      ['standard','glm-5.3-flash','智谱 GLM','96k','¥0.30','降档 t2 × 37'],
+      ['deep','MiniMax-M4','MiniMax','410k','¥4.90','主档'],
+      ['deep','glm-5.4','智谱 GLM','52k','¥1.20','降档 t2 × 4']
+    ]
+  };
+
+  var $=function(id){return document.getElementById(id)};
+  function toast(m){var t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(toast._t);toast._t=setTimeout(function(){t.classList.remove('show')},2000)}
+
+  /* ---------- render chain ---------- */
+  function renderChains(){
+    ['standard','deep'].forEach(function(key){
+      var el = $('chain-'+key);
+      var steps = S.chains[key]||[];
+      var name = key==='standard' ? '日常低成本链' : '深度思考链';
+      var hint = key==='standard' ? '给日常对话、编码、子代理、辅助模型用' : '给复杂推理、深度任务用';
+      var html = '<div class="chain-head">'
+        + '<span class="alias '+(key==='standard'?'std':'')+'">'+key+'</span>'
+        + '<span class="chain-name">'+name+'</span>'
+        + '<span class="chain-hint">'+hint+'</span>'
+        + '<span class="spacer"></span>'
+        + '<button class="btn" data-edit="'+key+'">编辑</button>'
+        + '</div><div class="chain-steps">';
+      steps.forEach(function(st, i){
+        html += '<div class="step">'
+          + '<span class="idx">'+(i+1)+'</span>'
+          + '<span class="prov">'+st.provider+'</span>'
+          + '<span class="model mono">'+st.model+'</span>'
+          + '<span class="tag'+(i===0?' primary':'')+'">'+(i===0?'主档':(i===steps.length-1&&steps.length>1?'兜底':'备选'))+'</span>'
+          + '<span class="facts">'
+          +   (function(){ var pr=S.providers.filter(function(x){return x.name===st.provider})[0]; var arr=(pr && S.discounts[pr.id+'::'+st.model])||[]; return arr.map(function(o){return '<span class="fact">优惠 '+o.start+'–'+o.end+' -'+o.pct+'%</span>'; }).join(''); })()
+          +   '<span class="fact">'+st.price+' /百万</span>'
+          +   '<span class="fact'+(i===0&&st.fact.indexOf('62%')>=0?' warn':'')+'">'+st.fact+'</span>'
+          + '</span>'
+          + '</div>';
+      });
+      html += '</div><div class="chain-foot">'
+        + '<button class="add-step" data-add="'+key+'">＋ 添加模型</button>'
+        + '<span class="chain-total">'+steps.length+' 档 · 失败自动降到下一档 · 冷却/粘档由网关接管</span>'
+        + '</div>';
+      el.innerHTML = html;
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-edit]'), function(b){
+      b.addEventListener('click', function(){ openEdit(b.getAttribute('data-edit')); });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-add]'), function(b){
+      b.addEventListener('click', function(){ openEdit(b.getAttribute('data-add')); });
+    });
+  }
+
+  /* ---------- edit chain modal ---------- */
+  var E={chain:null};
+  function openEdit(chain){
+    E.chain = chain;
+    $('editTitle').textContent = '编辑 '+chain+' 链';
+    var steps = S.chains[chain];
+    var allModels = [];
+    S.providers.forEach(function(p){
+      var v = VENDORS.filter(function(x){return x.id===p.id})[0] || VENDORS[3];
+      (v.models||[]).forEach(function(m){ allModels.push({p:p.name, m:m[0], d:m[1]}); });
+    });
+    var html = '<p class="block-sub" style="margin:0 0 10px">保持顺序就是降级顺序：第 1 档失败自动降到下一档。勾选要放进这条链的模型。</p><div class="mlist">';
+    allModels.forEach(function(x, i){
+      var checked = steps.some(function(s){return s.model===x.m});
+      html += '<label class="mrow"><input type="checkbox" data-em="'+i+'" '+(checked?'checked':'')+'><span class="mono">'+x.m+'</span><span class="desc">'+x.p+' · '+x.d+'</span></label>';
+    });
+    html += '</div>';
+    $('editBody').innerHTML = html;
+    $('editModal').hidden = false;
+  }
+  function closeEdit(){ $('editModal').hidden = true; }
+  $('editSave').addEventListener('click', function(){
+    var chain = E.chain;
+    var boxes = $('editBody').querySelectorAll('[data-em]');
+    var picked = [];
+    Array.prototype.forEach.call(boxes, function(cb){ if(cb.checked) picked.push(cb.getAttribute('data-em')); });
+    if(!picked.length){ toast('至少保留一个模型'); return; }
+    var allModels = [];
+    S.providers.forEach(function(p){
+      var v = VENDORS.filter(function(x){return x.id===p.id})[0] || VENDORS[3];
+      (v.models||[]).forEach(function(m){ allModels.push({provider:p.name, model:m[0], price:'—', fact:'自动抓取'}); });
+    });
+    S.chains[chain] = picked.map(function(i){ return allModels[+i]; });
+    closeEdit(); renderChains(); toast('已保存 '+chain+' 链（示例）');
+  });
+  $('editCancel').addEventListener('click', closeEdit);
+  $('editClose').addEventListener('click', closeEdit);
+
+  /* ---------- providers ---------- */
+  function renderProviders(){
+    $('provList').innerHTML = S.providers.map(function(p){
+      return '<div class="prov">'
+        + '<div class="prov-head"><span class="prov-name">'+p.name+'</span><span class="prov-type">'+p.type+'</span><span class="spacer"></span><span class="pill ok">已连接</span></div>'
+        + '<div class="prov-body">'
+        +   '<div class="field"><label>API Key</label><input type="password" value="'+p.key+'" readonly aria-label="API Key（掩码）"></div>'
+        +   '<div class="field"><label>Base URL</label><input type="text" value="'+p.base+'" readonly></div>'
+        +   '<div class="prov-meta">'
+        +     '<span class="m">单价：'+p.price+'</span>'
+        +     '<span class="m">'+p.window+'</span>'
+        +     '<span class="m">积分：'+p.credits+'</span>'
+        +   '</div>'
+        +   '<div class="disc-block">'
+        +     '<div class="disc-title">模型优惠时段（可多段，每段各自折扣）</div>'
+        +     (function(){
+                var v = VENDORS.filter(function(x){return x.id===p.id})[0] || VENDORS[3];
+                return (v.models||[]).map(function(m){
+                  var k = p.id+'::'+m[0];
+                  var arr = S.discounts[k] || [];
+                  var summ = arr.length ? arr.map(function(o){return o.start+'–'+o.end+' -'+o.pct+'%'}).join(' · ') : '未设置';
+                  return '<div class="disc-row"><span class="mono">'+m[0]+'</span><span class="disc-sum">'+summ+'</span><button class="btn link" data-dedit="'+k+'">编辑优惠时段</button></div>';
+                }).join('');
+              })()
+        +   '</div>'
+        +   '<div class="inline-actions"><button class="btn" data-fetch="'+p.id+'">获取模型列表</button><span class="prov-models">已获取 '+p.models+' 个模型</span></div>'
+        + '</div></div>';
+    }).join('');
+    Array.prototype.forEach.call(document.querySelectorAll('[data-fetch]'), function(b){
+      b.addEventListener('click', function(){ toast('已刷新模型列表（示例）'); });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-dedit]'), function(b){
+      b.addEventListener('click', function(){ openDiscount(b.getAttribute('data-dedit')); });
+    });
+  }
+
+  /* ---------- discount windows modal ---------- */
+  var DM={key:null};
+  function readDiscRows(){
+    var rows=[]; var rs=$('discRows').querySelectorAll('.disc-row[data-row]');
+    Array.prototype.forEach.call(rs, function(r){
+      rows.push({
+        start:(r.querySelector('[data-ds]')||{}).value||'',
+        end:  (r.querySelector('[data-de]')||{}).value||'',
+        pct:  parseInt((r.querySelector('[data-dp]')||{}).value||'0',10)||0
+      });
+    });
+    return rows;
+  }
+  function renderDiscRows(){
+    $('discRows').innerHTML = DM.rows.length ? DM.rows.map(function(r,i){
+      return '<div class="disc-row" data-row style="margin-bottom:8px">'
+        + '<input type="text" data-ds value="'+r.start+'" placeholder="HH:MM" style="width:70px;padding:3px 6px;border:1px solid var(--line-2);border-radius:5px;font-size:12px">'
+        + '<span style="color:var(--ink-3)">–</span>'
+        + '<input type="text" data-de value="'+r.end+'" placeholder="HH:MM" style="width:70px;padding:3px 6px;border:1px solid var(--line-2);border-radius:5px;font-size:12px">'
+        + '<input type="text" data-dp value="'+r.pct+'" placeholder="0" style="width:48px;padding:3px 6px;border:1px solid var(--line-2);border-radius:5px;font-size:12px">'
+        + '<span style="font-size:12px;color:var(--ink-2)">% off</span>'
+        + '<button class="btn link" data-drm="'+i+'">删除</button></div>';
+    }).join('') : '<div style="font-size:12px;color:var(--ink-3);margin-bottom:8px">尚未设置优惠时段</div>';
+    Array.prototype.forEach.call($('discRows').querySelectorAll('[data-drm]'), function(b){
+      b.addEventListener('click', function(){
+        DM.rows = readDiscRows(); DM.rows.splice(+b.getAttribute('data-drm'),1); renderDiscRows();
+      });
+    });
+  }
+  function openDiscount(key){
+    DM.key = key;
+    DM.rows = (S.discounts[key]||[]).map(function(x){return {start:x.start,end:x.end,pct:x.pct}});
+    var parts = key.split('::');
+    $('discTitle').textContent = '优惠时段 · '+parts[0]+' · '+parts[1];
+    renderDiscRows();
+    $('discModal').hidden = false;
+  }
+  function closeDiscount(){ $('discModal').hidden = true; }
+  $('discAdd').addEventListener('click', function(){
+    DM.rows = readDiscRows(); DM.rows.push({start:'00:30', end:'08:30', pct:50}); renderDiscRows();
+  });
+  $('discSave').addEventListener('click', function(){
+    DM.rows = readDiscRows().filter(function(r){return r.pct>0 && r.start && r.end;});
+    S.discounts[DM.key] = DM.rows;
+    closeDiscount(); renderProviders(); renderChains(); toast('已保存优惠时段（示例）');
+  });
+  $('discCancel').addEventListener('click', closeDiscount);
+  $('discClose').addEventListener('click', closeDiscount);
+
+
+  /* ---------- usage ---------- */
+  function renderUsage(){
+    if(S.mode!=='combo'){
+      $('usageLead').textContent = '仅 DSH 模式：本机调用计数（费用/降档要装 deepDDW 网关才有）。';
+      $('usageBody').innerHTML = '<table><thead><tr><th>模型</th><th>链</th><th>调用</th><th>token</th></tr></thead><tbody>'
+        + '<tr><td class="mono">DeepSeek-Flash</td><td>standard</td><td>412</td><td>1.82M</td></tr>'
+        + '<tr><td class="mono">MiniMax-M4</td><td>deep</td><td>28</td><td>410k</td></tr>'
+        + '</tbody></table>';
+      return;
+    }
+    $('usageLead').textContent = '按物理模型逐笔入账，可看每条链走到的档位与花费。';
+    $('usageBody').innerHTML = '<div class="summary-line"><span>今日 <b>¥7.52</b></span><span>今日降档 <b>3</b> 次</span><span>今日调用 <b>490</b></span></div>'
+      + '<table><thead><tr><th>链</th><th>物理模型</th><th>厂商</th><th>token</th><th>费用</th><th>来源</th></tr></thead><tbody>'
+      + S.usage.map(function(r){
+        return '<tr><td>'+r[0]+'</td><td class="mono">'+r[1]+'</td><td>'+r[2]+'</td><td>'+r[3]+'</td><td>'+r[4]+'</td><td>'+(r[5].indexOf('降档')===0?'<span class="tag primary">'+r[5]+'</span>':r[5])+'</td></tr>';
+      }).join('') + '</tbody></table>';
+  }
+
+  /* ---------- nav ---------- */
+  function setView(v){
+    S.view = v;
+    Array.prototype.forEach.call(document.querySelectorAll('.nav-item'), function(b){
+      b.classList.toggle('on', b.getAttribute('data-nav')===v);
+    });
+    $('view-chains').hidden = v!=='chains';
+    $('view-providers').hidden = v!=='providers';
+    $('view-usage').hidden = v!=='usage';
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('.nav-item'), function(b){
+    b.addEventListener('click', function(){ setView(b.getAttribute('data-nav')); });
+  });
+
+  /* ---------- mode ---------- */
+  function setMode(m){
+    S.mode = m;
+    var combo = m==='combo';
+    $('btnSolo').classList.toggle('on', !combo);
+    $('btnCombo').classList.toggle('on', combo);
+    $('btnSolo').setAttribute('aria-pressed', String(!combo));
+    $('btnCombo').setAttribute('aria-pressed', String(combo));
+    $('connDot').className = 'dot ' + (combo?'ok':'');
+    $('connTxt').textContent = combo ? 'deepDDW 已连接 · 127.0.0.1:8600' : '未检测到 deepDDW · 仅 DSH';
+    renderChains(); renderUsage();
+  }
+  $('btnSolo').addEventListener('click', function(){ setMode('solo'); });
+  $('btnCombo').addEventListener('click', function(){ setMode('combo'); });
+
+  /* ---------- wizard (add provider) ---------- */
+  var W={step:1,vendor:null,key:'',fetching:false,models:[]};
+  function renderWizard(){
+    $('wizSteps').innerHTML = ['选厂商','填 Key','获取模型列表'].map(function(s,i){
+      var n=i+1, c = n===W.step?'on':(n<W.step?'done':'');
+      return '<span class="s '+c+'"><span class="n">'+n+'</span>'+s+'</span>';
+    }).join('');
+    var body='';
+    if(W.step===1){
+      body = '<div class="vendors">'+VENDORS.map(function(v){
+        return '<button class="vendor'+(W.vendor===v.id?' sel':'')+'" data-v="'+v.id+'"><b>'+v.name+'</b><span>'+v.type+'</span></button>';
+      }).join('')+'</div>';
+    } else if(W.step===2){
+      var v=VENDORS.filter(function(x){return x.id===W.vendor})[0]||VENDORS[0];
+      body = '<div class="field"><label>Base URL</label><input id="wBase" type="text" value="'+v.base+'"></div>'
+        + '<div class="field"><label>API Key</label><input id="wKey" type="password" placeholder="粘贴 API Key" autocomplete="off"></div>'
+        + '<p style="font-size:11.5px;color:var(--ink-3);margin:8px 0 0">Key 只经本机 Host 侧保存；模型列表会自动抓取，无需手填模型名。</p>';
+    } else {
+      if(W.fetching) body='<div class="loading"><span class="spin"></span>正在从 '+(VENDORS.filter(function(x){return x.id===W.vendor})[0]||{}).name+' 获取模型列表…</div>';
+      else if(W.models.length) body='<div class="mlist">'+W.models.map(function(m,i){
+        return '<label class="mrow"><input type="checkbox" data-wm="'+i+'" '+(i<2?'checked':'')+'><span class="mono">'+m[0]+'</span><span class="desc">'+m[1]+'</span></label>';
+      }).join('')+'</div>';
+      else body='<div class="loading">点“获取模型列表”开始</div>';
+    }
+    $('wizBody').innerHTML = body;
+    if(W.step===1){
+      Array.prototype.forEach.call($('wizBody').querySelectorAll('[data-v]'), function(b){
+        b.addEventListener('click', function(){ W.vendor=b.getAttribute('data-v'); renderWizard(); });
+      });
+    }
+    if(W.step===2){
+      var k=$('wKey'); if(k){ k.value=W.key; k.addEventListener('input', function(){W.key=k.value}); }
+    }
+    $('wizBack').textContent = W.step===1?'取消':'上一步';
+    $('wizNext').textContent = W.step===2?'获取模型列表':(W.step===3?'完成':'下一步');
+    $('wizNext').disabled = (W.step===1 && !W.vendor) || (W.step===2 && !W.key) || (W.step===3 && !W.models.length);
+  }
+  function openWizard(){ W={step:1,vendor:null,key:'',fetching:false,models:[]}; $('wizard').hidden=false; renderWizard(); }
+  function closeWizard(){ $('wizard').hidden=true; }
+  $('btnAddProv').addEventListener('click', openWizard);
+  $('wizClose').addEventListener('click', closeWizard);
+  $('wizBack').addEventListener('click', function(){ if(W.step===1){closeWizard();return;} W.step--; renderWizard(); });
+  $('wizNext').addEventListener('click', function(){
+    if(W.step===1){ W.step=2; renderWizard(); return; }
+    if(W.step===2){ W.step=3; W.fetching=true; renderWizard();
+      setTimeout(function(){ var v=VENDORS.filter(function(x){return x.id===W.vendor})[0]; W.models=v.models.slice(); W.fetching=false; renderWizard(); },600); return; }
+    var v=VENDORS.filter(function(x){return x.id===W.vendor})[0];
+    S.providers.push({id:v.id,name:v.name,type:v.type,base:v.base,key:'••••••••••••a3f1',price:v.price,window:v.window,credits:v.credits,models:W.models.length,used:0});
+    closeWizard(); renderProviders(); toast('已添加 '+v.name+'（示例）');
+  });
+
+  /* init */
+  renderProviders();
+  renderChains();
+  renderUsage();
+
+  /* hash states: #providers #usage #solo #wizard */
+  (function(){
+    var h=(location.hash||'').replace('#','');
+    if(h==='providers') setView('providers');
+    if(h==='usage') setView('usage');
+    if(h==='solo') setMode('solo');
+    if(h==='wizard'){ setView('providers'); openWizard(); }
+    if(h==='disc'){ setView('providers'); openDiscount('minimax::DeepSeek-Flash'); }
+  })();
+  setView(location.hash && ['providers','usage','wizard'].indexOf(location.hash.slice(1))>=0 ? (location.hash.slice(1)==='wizard'?'providers':location.hash.slice(1)) : 'chains');
+})();
+</script>
+</body>
+</html>
